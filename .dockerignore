@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+storage
+backups
+legacy
+*.md
+docker-compose*.yml
+compose*.yml
+Dockerfile
+.dockerignore

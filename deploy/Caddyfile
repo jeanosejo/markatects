@@ -1,0 +1,24 @@
+# Caddy obtains and renews the HTTPS certificate automatically for {$DOMAIN}.
+# (DNS for the domain must point at this server and ports 80/443 must be open.)
+{$DOMAIN} {
+	encode zstd gzip
+
+	# uploads are capped at 10 MB by the app; refuse anything much bigger at the edge
+	request_body {
+		max_size 12MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# flush_interval -1 = don't buffer, so chat (Server-Sent Events) arrives instantly
+	reverse_proxy app:3000 {
+		flush_interval -1
+	}
+}

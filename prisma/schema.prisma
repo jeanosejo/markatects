@@ -1,0 +1,191 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  admin
+  client
+}
+
+enum Vehicle {
+  car
+  suv
+  van
+  truck
+}
+
+enum Budget {
+  under
+  b250
+  b375
+  over
+}
+
+enum TradeIn {
+  yes
+  no
+  unsure
+}
+
+enum CreditBand {
+  good
+  fair
+  poor
+  bankrupt
+  unsure
+}
+
+enum Employment {
+  employed
+  self
+  student
+  retired
+  other
+}
+
+enum ApplicationStatus {
+  submitted
+  under_review
+  approved
+  declined
+  docs_pending
+  completed
+}
+
+model User {
+  id              String   @id @default(cuid())
+  role            Role     @default(client)
+  email           String   @unique
+  passwordHash    String?
+  firstName       String
+  lastName        String
+  phone           String?
+  emailVerifiedAt DateTime?
+  sessionVersion  Int      @default(0)
+  failedLogins    Int      @default(0)
+  lockedUntil     DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  applications Application[] @relation("ClientApplications")
+  decisions    Application[] @relation("Decider")
+  messages     Message[]
+  documents    Document[]
+  auditLogs    AuditLog[]
+}
+
+model Application {
+  id           String            @id @default(cuid())
+  reference    String            @unique
+  clientId     String
+  client       User              @relation("ClientApplications", fields: [clientId], references: [id])
+  status       ApplicationStatus @default(submitted)
+  vehicle      Vehicle
+  budget       Budget
+  tradeIn      TradeIn
+  credit       CreditBand
+  employment   Employment
+  decisionNote String?
+  decidedById  String?
+  decidedBy    User?             @relation("Decider", fields: [decidedById], references: [id])
+  decidedAt    DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  conversation Conversation?
+  requirements DocumentRequirement[]
+  documents    Document[]
+
+  @@index([clientId, createdAt])
+  @@index([status])
+}
+
+model Conversation {
+  id            String      @id @default(cuid())
+  applicationId String      @unique
+  application   Application @relation(fields: [applicationId], references: [id])
+  createdAt     DateTime    @default(now())
+  messages      Message[]
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  senderId       String
+  sender         User         @relation(fields: [senderId], references: [id])
+  body           String
+  createdAt      DateTime     @default(now())
+  readAt         DateTime?
+
+  @@index([conversationId, createdAt])
+}
+
+model DocumentRequirement {
+  id            String      @id @default(cuid())
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id])
+  label         String
+  required      Boolean     @default(true)
+  documents     Document[]
+}
+
+enum DocumentStatus {
+  pending
+  accepted
+  rejected
+}
+
+model Document {
+  id            String               @id @default(cuid())
+  applicationId String
+  application   Application          @relation(fields: [applicationId], references: [id])
+  requirementId String?
+  requirement   DocumentRequirement? @relation(fields: [requirementId], references: [id])
+  uploadedById  String
+  uploadedBy    User                 @relation(fields: [uploadedById], references: [id])
+  filename      String
+  storagePath   String
+  mime          String
+  size          Int
+  status        DocumentStatus       @default(pending)
+  reviewNote    String?
+  createdAt     DateTime             @default(now())
+
+  @@index([applicationId])
+}
+
+enum TokenType {
+  reset_password
+  verify_email
+}
+
+model AuthToken {
+  id        String    @id @default(cuid())
+  userId    String
+  type      TokenType
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, type])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id])
+  action    String
+  entity    String
+  entityId  String
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+}

@@ -1,0 +1,110 @@
+# Production stack:  docker compose -f compose.prod.yml --env-file .env.production up -d --build
+name: markatects-prod
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: markatects
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}
+      POSTGRES_DB: markatects
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U markatects -d markatects"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # no published ports: only the other containers can reach the database
+
+  migrate:
+    build:
+      context: .
+      target: tools
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://markatects:${POSTGRES_PASSWORD}@db:5432/markatects?schema=public
+      # only used by the one-off seed command (see README)
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://markatects:${POSTGRES_PASSWORD}@db:5432/markatects?schema=public
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+      SETUP_COOKIE_SECRET: ${SETUP_COOKIE_SECRET:?set SETUP_COOKIE_SECRET}
+      APP_URL: ${APP_URL:?set APP_URL}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-Markatects <no-reply@example.com>}
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    expose:
+      - "3000" # reachable by Caddy only, never published to the internet
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: markatects
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: markatects
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+      - uploads:/uploads:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/backup.sh"]
+    configs:
+      - source: backup_script
+        target: /backup.sh
+
+configs:
+  backup_script:
+    file: ./deploy/backup.sh
+
+volumes:
+  pgdata:
+  uploads:
+  caddy_data:
+  caddy_config:
